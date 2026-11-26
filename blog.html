@@ -122,13 +122,27 @@
       color: #e2e8f0;
     }
     .article-content p {
-      font-size: 0.95rem;
-      line-height: 1.75;
+      font-size: 1rem;
+      line-height: 1.85;
       color: #334155;
-      margin-bottom: 1rem;
+      margin-top: 0;
+      margin-bottom: 1.35rem !important;
     }
     .dark .article-content p {
       color: #cbd5e1;
+    }
+    .article-content img {
+      width: 100%;
+      max-height: 520px;
+      object-fit: cover;
+      border-radius: 1rem;
+      margin-top: 1.75rem;
+      margin-bottom: 1.75rem;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+      border: 1px solid rgba(226, 232, 240, 0.8);
+    }
+    .dark .article-content img {
+      border-color: rgba(51, 65, 85, 0.8);
     }
     .article-content ul, .article-content ol {
       padding-left: 1.5rem;
@@ -861,8 +875,39 @@
         coverImg.alt = blog.coverImageAlt || blog.title;
       }
 
+      // Format article content into clean paragraphs even if plain text was pasted
+      function formatArticleBody(raw) {
+        if (!raw) return '';
+        raw = raw.trim();
+        // If content already has HTML block-level tags (<p>, <h2>, <h3>, <div>, <ul>, <ol>, <table>)
+        const hasBlockTags = /<\s*(p|h[1-6]|ul|ol|table|div|blockquote|section|article)\b[^>]*>/i.test(raw);
+        if (hasBlockTags) {
+          return raw;
+        }
+        // Plain text with linebreaks: convert into distinct <p> and <h2> elements
+        const normalized = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+        const blocks = normalized.split(/\n{2,}/);
+        return blocks.map(block => {
+          block = block.trim();
+          if (!block) return '';
+          if (/^#\s+(.+)$/.test(block)) return `<h2>${block.replace(/^#\s+/, '')}</h2>`;
+          if (/^##\s+(.+)$/.test(block)) return `<h2>${block.replace(/^##\s+/, '')}</h2>`;
+          if (/^###\s+(.+)$/.test(block)) return `<h3>${block.replace(/^###\s+/, '')}</h3>`;
+          const lines = block.split('\n').map(l => l.trim()).filter(Boolean);
+          if (lines.length > 0 && lines.every(l => /^[-*•]\s+/.test(l))) {
+            const items = lines.map(l => `<li>${l.replace(/^[-*•]\s+/, '').replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')}</li>`).join('');
+            return `<ul>${items}</ul>`;
+          }
+          if (lines.length === 1 && lines[0].length < 75 && !lines[0].endsWith('.') && (lines[0].startsWith('**') || lines[0] === lines[0].toUpperCase() || /^(Step|Part|Section|Rule|\d+\.)/i.test(lines[0]))) {
+            return `<h2>${lines[0].replace(/\*\*/g, '')}</h2>`;
+          }
+          const pHtml = lines.map(l => l.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\*([^\*]+?)\*/g, '<em>$1</em>')).join('<br>\n');
+          return `<p>${pHtml}</p>`;
+        }).join('\n\n');
+      }
+
       document.getElementById('modalArticleExcerpt').textContent = blog.excerpt;
-      document.getElementById('modalArticleContent').innerHTML = blog.content;
+      document.getElementById('modalArticleContent').innerHTML = formatArticleBody(blog.content);
 
       // Tags
       const tagsBox = document.getElementById('modalArticleTags');

@@ -2671,6 +2671,18 @@ function openBlogModal(blogId) {
     document.getElementById('blogCoverPreviewImg').src = defaultStock.url;
   }
 
+  // Reset live preview to editor mode
+  const previewDiv = document.getElementById('blogContentLivePreview');
+  const textarea = document.getElementById('blogInputContent');
+  const label = document.getElementById('labelBlogPreview');
+  if (previewDiv) previewDiv.classList.add('hidden');
+  if (textarea) textarea.classList.remove('hidden');
+  if (label) label.textContent = 'Preview';
+
+  // Reset document import status
+  const docStatus = document.getElementById('documentImportStatus');
+  if (docStatus) docStatus.classList.add('hidden');
+
   if (modal) {
     modal.classList.remove('hidden');
     modal.classList.add('flex');
@@ -2800,7 +2812,9 @@ function handleSaveBlog(e) {
   const coverImage = (document.getElementById('blogInputCoverUrl')?.value || '').trim() || 'https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?w=800&auto=format&fit=crop&q=80';
   const coverImageAlt = (document.getElementById('blogInputCoverAlt')?.value || '').trim() || title;
   const excerpt = (document.getElementById('blogInputExcerpt')?.value || '').trim();
-  const content = (document.getElementById('blogInputContent')?.value || '').trim();
+  const rawContent = (document.getElementById('blogInputContent')?.value || '').trim();
+  // Automatically format raw text to clean HTML paragraphs so it never collapses into one block
+  const content = autoFormatToParagraphs(rawContent);
   const rawTags = document.getElementById('blogInputTags')?.value || '';
   const tags = rawTags.split(',').map(t => t.trim()).filter(Boolean);
 
@@ -2882,6 +2896,261 @@ function deleteBlog(blogId) {
   updateKpiCards();
   renderBlogsTable();
   showToast('Blog article deleted successfully.', 'success');
+}
+
+// ========================================================
+// SMART PARAGRAPH FORMATTER & DOCUMENT IMPORTER
+// ========================================================
+
+// Auto-converts plain text or markdown with line breaks into clean, distinct HTML paragraphs
+function autoFormatToParagraphs(raw) {
+  if (!raw) return '';
+  raw = raw.trim();
+
+  // If already contains HTML paragraph or block tags (<p>, <h2>, <h3>, <div>, <ul>, <ol>, <table>)
+  const hasBlockTags = /<\s*(p|h[1-6]|ul|ol|table|div|blockquote|section|article)\b[^>]*>/i.test(raw);
+  if (hasBlockTags) {
+    return raw;
+  }
+
+  // Plain text with linebreaks: convert into distinct <p> and <h2> elements
+  const normalized = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const blocks = normalized.split(/\n{2,}/);
+
+  return blocks.map(block => {
+    block = block.trim();
+    if (!block) return '';
+
+    // Markdown headings
+    if (/^#\s+(.+)$/.test(block)) return `<h2>${block.replace(/^#\s+/, '')}</h2>`;
+    if (/^##\s+(.+)$/.test(block)) return `<h2>${block.replace(/^##\s+/, '')}</h2>`;
+    if (/^###\s+(.+)$/.test(block)) return `<h3>${block.replace(/^###\s+/, '')}</h3>`;
+
+    // Lists
+    const lines = block.split('\n').map(l => l.trim()).filter(Boolean);
+    if (lines.length > 0 && lines.every(l => /^[-*•]\s+/.test(l))) {
+      const items = lines.map(l => `<li>${formatInlineStyles(l.replace(/^[-*•]\s+/, ''))}</li>`).join('\n  ');
+      return `<ul>\n  ${items}\n</ul>`;
+    }
+    if (lines.length > 0 && lines.every(l => /^\d+[\.\)]\s+/.test(l))) {
+      const items = lines.map(l => `<li>${formatInlineStyles(l.replace(/^\d+[\.\)]\s+/, ''))}</li>`).join('\n  ');
+      return `<ol>\n  ${items}\n</ol>`;
+    }
+
+    // Standalone title-like line
+    if (lines.length === 1 && lines[0].length < 75 && !lines[0].endsWith('.') && (lines[0].startsWith('**') || lines[0] === lines[0].toUpperCase() || /^(Step|Part|Section|Rule|\d+\.)/i.test(lines[0]))) {
+      return `<h2>${lines[0].replace(/\*\*/g, '')}</h2>`;
+    }
+
+    // Standard paragraph: format single newlines within paragraph as <br>
+    const pHtml = lines.map(l => formatInlineStyles(l)).join('<br>\n');
+    return `<p>${pHtml}</p>`;
+  }).join('\n\n');
+}
+
+function formatInlineStyles(str) {
+  str = str.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  str = str.replace(/__(.+?)__/g, '<strong>$1</strong>');
+  str = str.replace(/\*([^\*]+?)\*/g, '<em>$1</em>');
+  str = str.replace(/_([^_]+?)_/g, '<em>$1</em>');
+  return str;
+}
+
+// Convert plain text in content textarea to structured HTML paragraphs
+function formatContentTextareaToHtml() {
+  const textarea = document.getElementById('blogInputContent');
+  if (!textarea) return;
+  const currentVal = textarea.value.trim();
+  if (!currentVal) {
+    showToast('Pehle thoda text likhein ya paste karein!', 'error');
+    return;
+  }
+  const formatted = autoFormatToParagraphs(currentVal);
+  textarea.value = formatted;
+  
+  // If preview is open, update preview too
+  const previewDiv = document.getElementById('blogContentLivePreview');
+  if (previewDiv && !previewDiv.classList.contains('hidden')) {
+    previewDiv.innerHTML = formatted;
+  }
+  showToast('Text ko alag-alag paragraphs (<p>) mein convert kar diya gaya!', 'success');
+}
+
+// Toggle Live Preview of Content
+function toggleBlogContentPreview() {
+  const textarea = document.getElementById('blogInputContent');
+  const previewDiv = document.getElementById('blogContentLivePreview');
+  const btn = document.getElementById('btnToggleBlogPreview');
+  const label = document.getElementById('labelBlogPreview');
+  if (!textarea || !previewDiv) return;
+
+  const isPreviewing = !previewDiv.classList.contains('hidden');
+  if (isPreviewing) {
+    // Switch back to edit mode
+    previewDiv.classList.add('hidden');
+    textarea.classList.remove('hidden');
+    if (label) label.textContent = 'Preview';
+    if (btn) btn.className = 'px-2 py-0.5 text-[11px] bg-sky-600 hover:bg-sky-700 text-white rounded font-medium flex items-center gap-1 shadow-xs ml-1';
+  } else {
+    // Switch to live formatted preview
+    const rawContent = textarea.value.trim();
+    const formattedHtml = autoFormatToParagraphs(rawContent);
+    previewDiv.innerHTML = formattedHtml || '<p class="text-slate-400 italic">No content to preview...</p>';
+    textarea.classList.add('hidden');
+    previewDiv.classList.remove('hidden');
+    if (label) label.textContent = 'Edit Code';
+    if (btn) btn.className = 'px-2 py-0.5 text-[11px] bg-emerald-600 hover:bg-emerald-700 text-white rounded font-medium flex items-center gap-1 shadow-xs ml-1';
+  }
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+// Handle Word / Document file upload (.docx / .doc / .txt / .md / .html)
+function handleDocumentFileUpload(event) {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+
+  const statusBox = document.getElementById('documentImportStatus');
+  const statusText = document.getElementById('documentImportStatusText');
+  if (statusBox) statusBox.classList.remove('hidden');
+  if (statusText) statusText.textContent = `Reading "${file.name}"...`;
+
+  const fileName = file.name.toLowerCase();
+
+  // 1. If Word (.docx) file
+  if (fileName.endsWith('.docx')) {
+    if (typeof mammoth === 'undefined') {
+      if (statusBox) statusBox.classList.add('hidden');
+      showToast('Mammoth.js parser not loaded yet. Please wait a moment or refresh.', 'error');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      const arrayBuffer = e.target.result;
+
+      // Configure Mammoth with Base64 image extractor
+      const options = {
+        convertImage: mammoth.images.imgElement(function(image) {
+          return image.read("base64").then(function(imageBuffer) {
+            return {
+              src: "data:" + image.contentType + ";base64," + imageBuffer
+            };
+          });
+        })
+      };
+
+      mammoth.convertToHtml({ arrayBuffer: arrayBuffer }, options)
+        .then(function(result) {
+          const html = result.value;
+          processImportedHtml(html, file.name);
+          if (statusBox) statusBox.classList.add('hidden');
+        })
+        .catch(function(err) {
+          console.error("Mammoth error:", err);
+          if (statusBox) statusBox.classList.add('hidden');
+          showToast('Error reading .docx file: ' + err.message, 'error');
+        });
+    };
+    reader.readAsArrayBuffer(file);
+    return;
+  }
+
+  // 2. If Text / Markdown / HTML file
+  const textReader = new FileReader();
+  textReader.onload = function(e) {
+    const rawText = e.target.result;
+    const formattedHtml = autoFormatToParagraphs(rawText);
+    processImportedHtml(formattedHtml, file.name);
+    if (statusBox) statusBox.classList.add('hidden');
+  };
+  textReader.readAsText(file);
+}
+
+// Process and auto-populate all blog fields from extracted HTML
+function processImportedHtml(html, originalFileName) {
+  const tempDiv = document.createElement('div');
+  tempDiv.innerHTML = html;
+
+  // A. Extract Embedded Images
+  const extractedImgs = tempDiv.querySelectorAll('img');
+  let firstImgSrc = '';
+
+  if (extractedImgs.length > 0) {
+    firstImgSrc = extractedImgs[0].src;
+    
+    // Set first image as Cover / Banner Image
+    const coverInput = document.getElementById('blogInputCoverUrl');
+    const previewImg = document.getElementById('blogCoverPreviewImg');
+    const altInput = document.getElementById('blogInputCoverAlt');
+
+    if (coverInput) coverInput.value = firstImgSrc;
+    if (previewImg) previewImg.src = firstImgSrc;
+    if (altInput) {
+      const cleanTitle = originalFileName.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
+      altInput.value = `Banner image for ${cleanTitle}`;
+    }
+
+    // Style any remaining embedded images nicely inside the body
+    extractedImgs.forEach((img, idx) => {
+      img.className = 'w-full rounded-2xl my-4 object-cover shadow-sm border border-slate-200';
+    });
+  }
+
+  // B. Extract Article Title
+  let extractedTitle = '';
+  const firstHeading = tempDiv.querySelector('h1, h2, h3');
+  if (firstHeading && firstHeading.textContent.trim()) {
+    extractedTitle = firstHeading.textContent.trim();
+  } else {
+    const firstP = tempDiv.querySelector('p');
+    if (firstP && firstP.textContent.trim()) {
+      extractedTitle = firstP.textContent.trim();
+      if (extractedTitle.length > 85) {
+        extractedTitle = extractedTitle.substring(0, 82) + '...';
+      }
+    }
+  }
+  if (!extractedTitle) {
+    extractedTitle = originalFileName.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
+  }
+
+  const titleInput = document.getElementById('blogInputTitle');
+  if (titleInput) {
+    titleInput.value = extractedTitle;
+    autoGenerateBlogSlug(extractedTitle);
+  }
+
+  // C. Extract Article Excerpt / Summary
+  const textParas = Array.from(tempDiv.querySelectorAll('p')).filter(p => p.textContent.trim().length > 25);
+  let extractedExcerpt = '';
+  if (textParas.length > 0) {
+    extractedExcerpt = textParas[0].textContent.trim();
+    if (extractedExcerpt.length > 220) {
+      extractedExcerpt = extractedExcerpt.substring(0, 217) + '...';
+    }
+  } else {
+    extractedExcerpt = extractedTitle;
+  }
+
+  const excerptInput = document.getElementById('blogInputExcerpt');
+  if (excerptInput) {
+    excerptInput.value = extractedExcerpt;
+  }
+
+  // D. Populate Body Content
+  const contentArea = document.getElementById('blogInputContent');
+  if (contentArea) {
+    contentArea.value = tempDiv.innerHTML.trim();
+  }
+
+  // E. If preview was active, update preview div
+  const previewDiv = document.getElementById('blogContentLivePreview');
+  if (previewDiv && !previewDiv.classList.contains('hidden')) {
+    previewDiv.innerHTML = tempDiv.innerHTML.trim();
+  }
+
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+  showToast(`Document imported! Extracted: Title, ${extractedImgs.length} image(s), aur formatted paragraphs.`, 'success');
 }
 
 // Window Onload Initialization
